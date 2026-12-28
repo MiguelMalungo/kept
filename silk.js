@@ -5,7 +5,7 @@
 // 8, and every control point follows its own path through time. The paths were
 // fitted to the two original clips (assets/web/hero.mp4, hero2.mp4), so the
 // shapes and the choreography are the footage's; no picture or video frame is
-// stored anywhere, only where the silk goes (assets/web/silk.bin).
+// stored anywhere, only where the silk goes (assets/web/silk-1.bin, silk-2.bin).
 //
 // The look comes from one rule. Thin translucent cloth gets denser as it turns
 // edge-on, so a pixel's optical depth is mass / projected area. Wherever a sheet
@@ -21,7 +21,9 @@
   "use strict";
 
   const SILK = {
-    data: "assets/web/silk.bin",
+    // The first file is all that the first picture needs; index.html asks for it
+    // early. The second is the rest of the dance.
+    data: ["assets/web/silk-1.bin", "assets/web/silk-2.bin"],
 
     // The clips ran at 12 fps. Same cut as before: each one plays for 6.875 s,
     // then dissolves into the other over 3 s.
@@ -296,56 +298,112 @@
 
   /* ── cloth data ─────────────────────────────────────────────────────────── */
 
-  // Gzipped: a JSON header, then every value as its difference from what its
-  // neighbours in time and space predict, split into low and high bytes. Cloth
-  // comes first, then threads, which are cloth one control point wide.
-  async function load(url) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`silk data: HTTP ${res.status}`);
-    const body = res.body.pipeThrough(new DecompressionStream("gzip"));
-    const buf = await new Response(body).arrayBuffer();
-    const len = new DataView(buf).getUint32(0, true);
-    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
-    const bytes = new Uint8Array(buf, 4 + len);
-
-    const parts = head.parts, cells = parts.reduce((n, p) => n + p.count * p.rows * p.cols, 0);
-    const clips = head.clips.map((knots) => ({ knots, data: new Float32Array(knots * cells * 3) }));
-    let at = 0, first = 0;
-    for (const part of parts) {
-      part.first = first;
-      part.cells = part.count * part.rows * part.cols;
-      for (const { knots, data } of clips) at = unpack(bytes, at, part, knots, cells, data);
-      part.tint = new Float32Array(part.colours * 4);
-      for (let i = 0; i < part.colours * 3; i++) part.tint[((i / 3) | 0) * 4 + (i % 3)] = (bytes[at + i] / 255) * 1.15;
-      at += part.colours * 3;
-      first += part.cells;
-    }
-    return { cloth: parts[0], thread: parts[1], cells, clips, frames: head.frames };
-  }
-
-  function unpack(bytes, at, { count, rows, cols, first, stepXY, stepMass }, knots, cells, out) {
-    const grid = rows * cols, n = knots * count * grid * 3;
-    const lo = bytes.subarray(at, at + n), hi = bytes.subarray(at + n, at + 2 * n);
-    const d = new Int32Array(grid), sum = new Int32Array(count * grid);
-    let r = 0;
-    for (let c = 0; c < 3; c++) {
-      const step = c < 2 ? stepXY : stepMass;
-      sum.fill(0);
-      for (let k = 0; k < knots; k++) for (let s = 0; s < count; s++) {
-        for (let i = 0, q = 0; i < rows; i++) for (let j = 0; j < cols; j++, q++, r++) {
-          const z = lo[r] | (hi[r] << 8);
-          let v = (z >>> 1) ^ -(z & 1);
-          if (j) v += d[q - 1];
-          if (i) v += d[q - cols];
-          if (i && j) v -= d[q - cols - 1];
-          d[q] = v;
-          const cell = s * grid + q;
-          sum[cell] += v;
-          out[(k * cells + first + cell) * 3 + c] = sum[cell] * step;
+  // One gzip stream, cut into files, in the order it is needed: a JSON header, the
+  // colours, then a block per time knot, so the tree can appear and start moving
+  // long before the last block is in. A block holds the change since the knot
+  // before, for the cloth and then for the threads, which are cloth one control
+  // point wide.
+  //
+  // Resolves once the dance can be drawn up to `from` seconds. The rest keeps
+  // coming: `silk.until` says how far the dance may have got by now.
+  async function load(urls, from) {
+    const unzip = new DecompressionStream("gzip"), reader = unzip.readable.getReader();
+    (async () => {
+      for (const url of urls) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`silk data: HTTP ${res.status}`);
+        await res.body.pipeTo(unzip.writable, { preventClose: true });
+      }
+      await unzip.writable.close();
+    })().catch((err) => unzip.writable.abort(err).catch(() => {}));
+    let chunk = new Uint8Array(0);
+    const take = async (n) => {
+      const out = new Uint8Array(n);
+      for (let at = 0; at < n;) {
+        if (!chunk.length) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error("silk data: cut short");
+          chunk = value;
         }
+        const part = chunk.subarray(0, n - at);
+        out.set(part, at);
+        at += part.length;
+        chunk = chunk.subarray(part.length);
+      }
+      return out;
+    };
+
+    const len = new DataView((await take(4)).buffer).getUint32(0, true);
+    const { frames, parts, order, clips: knots } = JSON.parse(new TextDecoder().decode(await take(len)));
+    let cells = 0;
+    for (const part of parts) {
+      part.first = cells;
+      part.cells = part.count * part.rows * part.cols;
+      cells += part.cells;
+      const grid = part.colours === part.cells ? part : { count: part.count, rows: 1, cols: 1 };
+      part.tint = new Float32Array(part.colours * 4);
+      for (let c = 0; c < 3; c++) {
+        unfold(await take(part.colours), null, grid).forEach((v, i) => { part.tint[i * 4 + c] = (v / 63) * 1.15; });
       }
     }
-    return at + 2 * n;
+    const clips = knots.map((n) => ({
+      knots: n, have: 0,
+      data: new Float32Array(n * cells * 3),
+      sums: parts.map((part) => [0, 1, 2].map(() => new Int32Array(part.cells))),
+    }));
+    const silk = { cloth: parts[0], thread: parts[1], cells, clips, frames, until: 0, rest: null };
+
+    // When the dance first needs each block, which is the next knot of one clip.
+    // Three make a picture; each one after that carries it a little further.
+    const met = knots.map(() => 0);
+    const due = order.map((c) => c * SILK.clipSeconds + (Math.max(0, met[c]++ - 3) * (frames - 1)) / (knots[c] - 3) / SILK.fps);
+
+    // Four blocks are due at once when the second tree starts to show. The blocks
+    // before them save up for that, so a slow download gives an even slow motion
+    // and not a standstill: the steadiest course that is never late.
+    const course = [...due, Infinity];
+    for (let a = 3, b; a < due.length - 1; a = b) {
+      let least = Infinity;
+      for (let i = a + 1; i < due.length; i++) {
+        const each = (due[i] - due[a]) / (i - a);
+        if (each <= least) { least = each; b = i; }
+      }
+      for (let i = a + 1; i < b; i++) course[i] = due[a] + least * (i - a);
+    }
+
+    let n = 0;
+    const more = async () => {
+      const clip = clips[order[n++]];
+      for (let p = 0; p < parts.length; p++) {
+        const part = parts[p], low = await take(part.cells * 3), high = await take(part.cells * 3);
+        for (let c = 0; c < 3; c++) {
+          const plane = (b) => b.subarray(c * part.cells, (c + 1) * part.cells);
+          const change = unfold(plane(low), plane(high), part), sum = clip.sums[p][c], step = c < 2 ? part.stepXY : part.stepMass;
+          for (let i = 0, k = (clip.have * cells + part.first) * 3 + c; i < part.cells; i++, k += 3) {
+            sum[i] += change[i];
+            clip.data[k] = sum[i] * step;
+          }
+        }
+      }
+      clip.have++;
+      silk.until = course[n];
+    };
+    while (n < 3 || due[n] < from) await more();
+    silk.rest = (async () => { while (n < order.length) await more(); })();
+    silk.rest.catch((err) => console.warn("Silk data cut short: the tree will come to rest.", err));
+    return silk;
+  }
+
+  // Values are stored as what the mean of their left and upper neighbours in the
+  // grid misses, with the sign in the lowest bit.
+  function unfold(low, high, { count, rows, cols }) {
+    const d = new Int32Array(low.length);
+    for (let s = 0, q = 0; s < count; s++) for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++, q++) {
+      const z = high ? low[q] | (high[q] << 8) : low[q];
+      const left = j ? d[q - 1] : 0, up = i ? d[q - cols] : 0;
+      d[q] = ((z >>> 1) ^ -(z & 1)) + (i && j ? (left + up) >> 1 : left + up);
+    }
+    return d;
   }
 
   /* ── choreography ───────────────────────────────────────────────────────── */
@@ -579,7 +637,8 @@
 
     const touch = window.matchMedia("(pointer: coarse)").matches;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const silk = await load(SILK.data);
+    const start = still ? 2 : 0; // where in the dance to begin
+    const silk = await load(SILK.data, start);
     const { cells } = silk;
     let renderer = makeRenderer(gl, silk);
 
@@ -593,13 +652,17 @@
 
     /* size and quality */
 
-    let quality = 1;
-    const resize = () => {
+    // Changing the size of a canvas empties it. So nothing here does that by itself:
+    // it clears `fitted`, and render() fits the canvas just before it draws. At any
+    // other moment an empty canvas would reach the screen and the tree would blink.
+    let quality = 1, fitted = false;
+    const fit = () => {
       const w = canvas.clientWidth, h = canvas.clientHeight;
       if (!w || !h) return;
       const most = touch ? SILK.maxPixelsTouch : SILK.maxPixels;
       const dpr = Math.min(window.devicePixelRatio || 1, Math.sqrt(most / (w * h))) * quality;
       renderer.size(Math.round(w * dpr), Math.round(h * dpr), Math.round((touch ? SILK.meshTouch : SILK.mesh) * Math.sqrt(quality)));
+      fitted = true;
     };
 
     /* pointer: frame coordinates, y down */
@@ -673,6 +736,8 @@
 
     /* one frame */
 
+    let time = start, age = 0; // of the dance, and since the first picture
+    let tempo = 0; // 1 is the speed of the clips
     const render = (t, dt) => {
       const { parts, mix } = score(t);
       const showing = parts.map(([clip, frame]) => {
@@ -680,14 +745,15 @@
         return trees[clip];
       });
       if (!still) blow(showing, dt);
-      const light = !still && t < SILK.intro ? rise(showing[0].pose, t) : 1;
+      if (!fitted) fit();
+      const light = !still && age < SILK.intro ? rise(showing[0].pose, age) : 1;
       renderer.draw(showing.map((tree) => tree.pose), mix, light);
       return showing.length;
     };
 
     /* loop: stops completely when the hero is off screen or the tab is hidden */
 
-    let raf = 0, last = 0, time = 0, onScreen = true, lost = false, dead = false;
+    let raf = 0, last = 0, onScreen = true, lost = false, dead = false;
 
     // Draw less if frames are slow. Judged on the median, so one hiccup while the
     // page loads does not count, and separately for one tree and two, because two
@@ -695,7 +761,7 @@
     const pace = [1, 2].map(() => ({ cuts: 0, before: 0, from: 1 }));
     let times = [], count = 0, settled = false;
     const tune = (dt, n) => {
-      if (settled || time < SILK.intro) return;
+      if (settled || age < SILK.intro) return;
       if (n !== count) { count = n; times = []; return; }
       if (times.push(dt) < 40) return;
       const median = times.sort((a, b) => a - b)[20], p = pace[n - 1];
@@ -711,7 +777,7 @@
         p.cuts++;
         quality *= 0.8;
       } else return;
-      resize();
+      fitted = false;
     };
 
     const tick = (now) => {
@@ -719,7 +785,11 @@
       if (now - last < 9.2) return; // silk is slow: a 120 Hz screen gets every second frame
       const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
       last = now;
-      time += dt;
+      age += dt;
+      // The dance must not outrun the download. Short of data it eases into slow
+      // motion, and picks up again as more comes in.
+      tempo += (Math.min(1, (silk.until - time) / 2.4) - tempo) * Math.min(1, dt / 0.6);
+      time = Math.min(time + dt * tempo, silk.until);
       tune(dt, render(time, dt));
     };
     const update = () => {
@@ -728,9 +798,9 @@
       if (!run && raf) { cancelAnimationFrame(raf); raf = 0; }
     };
 
-    const onResize = () => { resize(); if (!raf && !lost) render(time, 0); };
+    const onResize = () => { fitted = false; if (!raf && !lost) render(time, 0); };
     const onLost = (e) => { e.preventDefault(); lost = true; update(); };
-    const onRestored = () => { renderer = makeRenderer(gl, silk); lost = false; resize(); render(time, 0); update(); };
+    const onRestored = () => { renderer = makeRenderer(gl, silk); lost = fitted = false; render(time, 0); update(); };
     const seen = new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; update(); });
     const sized = new ResizeObserver(onResize);
 
@@ -742,8 +812,7 @@
       stage.addEventListener("pointerdown", onDown);
     }
 
-    resize();
-    render(still ? 2 : 0, 0);
+    render(time, 0);
     seen.observe(canvas);
     sized.observe(canvas);
     update();
