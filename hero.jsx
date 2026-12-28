@@ -1,7 +1,8 @@
-// Hero with looping ambient video bg + scroll-driven typography reveal
+// Hero: the light tree (drawn live by silk.js) + scroll-driven typography reveal
 
 const { useEffect, useState, useRef } = React;
 
+// Only used when the browser cannot draw the silk.
 const HERO_VIDEOS = ["assets/web/hero.mp4", "assets/web/hero2.mp4"];
 const FADE_DURATION = 3; // crossfade length in seconds
 const TRIGGER_BUFFER = 0.5; // start fade slightly earlier so the loop wrap stays hidden
@@ -86,7 +87,32 @@ function HeroVideos() {
           }}
         />
       ))}
-      <window.HeroParticles />
+    </div>
+  );
+}
+
+// The light tree. silk.js draws it; if this browser can't (no WebGL2, or no
+// float render targets), the two clips it was modelled on play instead.
+function HeroTree() {
+  const canvasRef = useRef(null);
+  const [useClips, setUseClips] = useState(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    let stop = null;
+    let gone = false;
+    // Inside a promise, so that silk.js itself failing to load counts too.
+    Promise.resolve().then(() => window.Silk.mount(canvas, canvas.closest(".hero"))).then(
+      (s) => { if (gone) s(); else stop = s; },
+      (err) => { console.warn("Silk unavailable, playing the clips.", err); if (!gone) setUseClips(true); }
+    );
+    return () => { gone = true; if (stop) stop(); };
+  }, []);
+
+  if (useClips) return <HeroVideos />;
+  return (
+    <div className="hero-video">
+      <canvas ref={canvasRef} className="hero-video-canvas" aria-hidden="true" />
     </div>
   );
 }
@@ -128,7 +154,7 @@ function Hero() {
 
   return (
     <section className="hero" id="hero">
-      <HeroVideos />
+      <HeroTree />
 
       <div className="hero-content">
         <div>
