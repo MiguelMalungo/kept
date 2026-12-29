@@ -93,7 +93,8 @@ function HeroVideos() {
 
 // The light tree. silk.js draws it; if this browser can't (no WebGL2, or no
 // float render targets), the two clips it was modelled on play instead.
-function HeroTree() {
+// onLoaded is called once there is nothing more to download for it.
+function HeroTree({ onLoaded }) {
   const canvasRef = useRef(null);
   const [useClips, setUseClips] = useState(false);
 
@@ -103,9 +104,9 @@ function HeroTree() {
     let gone = false;
     // Inside a promise, so that silk.js itself failing to load counts too.
     Promise.resolve().then(() => window.Silk.mount(canvas, canvas.closest(".hero"))).then(
-      (s) => { if (gone) s(); else stop = s; },
+      (s) => { if (gone) s(); else stop = s; return s.loaded; },
       (err) => { console.warn("Silk unavailable, playing the clips.", err); if (!gone) setUseClips(true); }
-    );
+    ).then(onLoaded);
     return () => { gone = true; if (stop) stop(); };
   }, []);
 
@@ -117,7 +118,7 @@ function HeroTree() {
   );
 }
 
-function Hero() {
+function Hero({ treeLoaded, onTreeLoaded }) {
   const titleRef = useRef(null);
   const [scrollT, setScrollT] = useState(0);
 
@@ -154,7 +155,7 @@ function Hero() {
 
   return (
     <section className="hero" id="hero">
-      <HeroTree />
+      <HeroTree onLoaded={onTreeLoaded} />
 
       <div className="hero-content">
         <div>
@@ -169,7 +170,7 @@ function Hero() {
           <span>Images & Videos generated w/ Midjourney</span>
           <span>Songs generated w/ Suno</span>
         </div>
-        <window.Mixer />
+        <window.Mixer mayLoad={treeLoaded} />
       </div>
 
       <div className="hero-scroll">Scroll &nbsp; ↓</div>

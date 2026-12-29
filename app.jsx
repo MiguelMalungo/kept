@@ -69,6 +69,10 @@ function applyTheme(theme, accentHue, grain) {
 function App() {
   const [openPoem, setOpenPoem] = useState(null);
   const [navLight, setNavLight] = useState(false);
+  // The songs and the poem clips are heavy, so they wait for the tree in the hero.
+  // The clips also go ahead as soon as the visitor scrolls towards them.
+  const [treeLoaded, setTreeLoaded] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [tweaks, setTweak] = window.useTweaks(TWEAK_DEFAULTS);
 
   // Apply theme
@@ -78,7 +82,10 @@ function App() {
 
   // Nav color shift after hero
   useEffect(() => {
-    const onScroll = () => setNavLight(window.scrollY > window.innerHeight * 0.85);
+    const onScroll = () => {
+      setNavLight(window.scrollY > window.innerHeight * 0.85);
+      if (window.scrollY > 0) setScrolled(true);
+    };
     window.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => window.removeEventListener("scroll", onScroll);
@@ -98,8 +105,8 @@ function App() {
       </nav>
 
       <main data-screen-label="01 Landing">
-        <Hero />
-        <Gallery onOpen={setOpenPoem} />
+        <Hero treeLoaded={treeLoaded} onTreeLoaded={() => setTreeLoaded(true)} />
+        <Gallery onOpen={setOpenPoem} mayLoad={treeLoaded || scrolled} />
 
         <footer className="footer">
           <div>

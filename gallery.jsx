@@ -2,7 +2,7 @@
 // On hover: ambient "video" plays + fragment reveals.
 // Click: opens print modal.
 
-const { useState } = React;
+const { useState, useEffect, useRef } = React;
 
 // Editorial size pattern across 16 cards (12-col grid)
 // Each row sums to 12. Mix of lg(6)/md(4)/sm(3) for rhythm.
@@ -51,7 +51,37 @@ function buildSizes(n) {
   return out;
 }
 
-function PoemCard({ poem, index, size, onOpen }) {
+// A poem's clip. It is fetched once its card is within a screen of view, and not
+// before mayLoad: all 32 at once, as the page opens, would hold up the tree in the hero.
+function PoemVideo({ src, mayLoad }) {
+  const ref = useRef(null);
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    if (!mayLoad) return;
+    const seen = new IntersectionObserver((list) => {
+      if (!list.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      setNear(true);
+    }, { rootMargin: "100% 0px" });
+    seen.observe(ref.current);
+    return () => seen.disconnect();
+  }, [mayLoad]);
+
+  return (
+    <video
+      ref={ref}
+      className="poem-canvas"
+      src={near ? src : undefined}
+      autoPlay
+      loop
+      muted
+      playsInline
+    />
+  );
+}
+
+function PoemCard({ poem, index, size, onOpen, mayLoad }) {
   const [hover, setHover] = useState(false);
 
   return (
@@ -63,14 +93,7 @@ function PoemCard({ poem, index, size, onOpen }) {
     >
       <div className="poem-media">
         {poem.video ? (
-          <video
-            className="poem-canvas"
-            src={poem.video}
-            autoPlay
-            loop
-            muted
-            playsInline
-          />
+          <PoemVideo src={poem.video} mayLoad={mayLoad} />
         ) : (
           <AmbientCanvas
             hue={poem.hue}
@@ -102,7 +125,7 @@ function PoemCard({ poem, index, size, onOpen }) {
   );
 }
 
-function Gallery({ onOpen }) {
+function Gallery({ onOpen, mayLoad = true }) {
   const sorted = window.POEMS;
   const sizes = buildSizes(sorted.length);
   return (
@@ -120,7 +143,7 @@ function Gallery({ onOpen }) {
       <section className="gallery">
         <div className="gallery-grid">
           {sorted.map((p, i) => (
-            <PoemCard key={p.num} poem={p} index={i} size={sizes[i]} onOpen={onOpen} />
+            <PoemCard key={p.num} poem={p} index={i} size={sizes[i]} onOpen={onOpen} mayLoad={mayLoad} />
           ))}
         </div>
       </section>

@@ -389,8 +389,8 @@
       silk.until = course[n];
     };
     while (n < 3 || due[n] < from) await more();
-    silk.rest = (async () => { while (n < order.length) await more(); })();
-    silk.rest.catch((err) => console.warn("Silk data cut short: the tree will come to rest.", err));
+    silk.rest = (async () => { while (n < order.length) await more(); })()
+      .catch((err) => console.warn("Silk data cut short: the tree will come to rest.", err));
     return silk;
   }
 
@@ -801,7 +801,7 @@
     const onResize = () => { fitted = false; if (!raf && !lost) render(time, 0); };
     const onLost = (e) => { e.preventDefault(); lost = true; update(); };
     const onRestored = () => { renderer = makeRenderer(gl, silk); lost = fitted = false; render(time, 0); update(); };
-    const seen = new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; update(); });
+    const seen = new IntersectionObserver((list) => { onScreen = list[list.length - 1].isIntersecting; update(); });
     const sized = new ResizeObserver(onResize);
 
     canvas.addEventListener("webglcontextlost", onLost);
@@ -817,7 +817,7 @@
     sized.observe(canvas);
     update();
 
-    return () => {
+    const stop = () => {
       dead = true;
       update();
       seen.disconnect();
@@ -830,6 +830,8 @@
       const free = gl.getExtension("WEBGL_lose_context");
       if (free) free.loseContext();
     };
+    stop.loaded = silk.rest; // settles once all the data is in, or never will be
+    return stop;
   }
 
   window.Silk = { mount, SILK };

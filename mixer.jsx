@@ -123,7 +123,9 @@ function Deck({ label, audioRef, track, setTrack, playing, setPlaying }) {
   );
 }
 
-function Mixer() {
+// mayLoad: false while the tree in the hero is still downloading. A song is 5 MB
+// and would hold it up, so until then nothing is fetched unless it really plays.
+function Mixer({ mayLoad = true }) {
   const [trackA, setTrackA] = React.useState("assets/Blop.mp3");
   const [trackB, setTrackB] = React.useState("");
   const [playingA, setPlayingA] = React.useState(false);
@@ -136,6 +138,7 @@ function Mixer() {
   const gainARef = React.useRef(null);
   const gainBRef = React.useRef(null);
   const graphBuiltRef = React.useRef(false);
+  const preload = mayLoad ? "metadata" : "none";
 
   // Linear crossfade gains
   const gainA = crossfade <= 0 ? 1 : 1 - crossfade;
@@ -237,8 +240,8 @@ function Mixer() {
 
   return (
     <div className="mixer" onClick={(e) => e.stopPropagation()}>
-      <audio ref={audioARef} src={trackA || undefined} loop preload="metadata" />
-      <audio ref={audioBRef} src={trackB || undefined} loop preload="metadata" />
+      <audio ref={audioARef} src={trackA || undefined} loop preload={preload} />
+      <audio ref={audioBRef} src={trackB || undefined} loop preload={preload} />
 
       <div className="mixer-decks">
         <Deck
