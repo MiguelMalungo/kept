@@ -1,21 +1,25 @@
 // Two-deck mixer with crossfader. Glass morphism styling.
 
+// src: the song without its cover picture, which kept Chrome from playing before a whole
+// megabyte was in. To make one: ffmpeg -i assets/Blop.mp3 -map 0:a -c copy assets/web/Blop.mp3
+// seconds: how long the song is, shown before any of it has been fetched.
 const TRACKS = [
-  { name: "Blop",          src: "assets/Blop.mp3" },
-  { name: "Echoes Extend", src: "assets/EchoesExtend.mp3" },
-  { name: "Fields",        src: "assets/Fields.mp3" },
-  { name: "Horizon",       src: "assets/Horizon1.mp3" },
-  { name: "Melancholic",   src: "assets/Melanchoholic.mp3" },
-  { name: "Release",       src: "assets/Release.mp3" },
-  { name: "Uno 1",         src: "assets/Uno1.mp3" },
-  { name: "Uno 2",         src: "assets/Uno2.mp3" },
-  { name: "A and A",       src: "assets/aanda.mp3" },
-  { name: "Of the Sun",    src: "assets/oftheSun.mp3" },
+  { name: "Blop",          src: "assets/web/Blop.mp3",          seconds: 317 },
+  { name: "Echoes Extend", src: "assets/web/EchoesExtend.mp3",  seconds: 271 },
+  { name: "Fields",        src: "assets/web/Fields.mp3",        seconds: 257 },
+  { name: "Horizon",       src: "assets/web/Horizon1.mp3",      seconds: 319 },
+  { name: "Melancholic",   src: "assets/web/Melanchoholic.mp3", seconds: 291 },
+  { name: "Release",       src: "assets/web/Release.mp3",       seconds: 336 },
+  { name: "Uno 1",         src: "assets/web/Uno1.mp3",          seconds: 274 },
+  { name: "Uno 2",         src: "assets/web/Uno2.mp3",          seconds: 304 },
+  { name: "A and A",       src: "assets/web/aanda.mp3",         seconds: 289 },
+  { name: "Of the Sun",    src: "assets/web/oftheSun.mp3",      seconds: 241 },
 ];
 
 function Deck({ label, audioRef, track, setTrack, playing, setPlaying }) {
   const [currentTime, setCurrentTime] = React.useState(0);
-  const [duration, setDuration] = React.useState(0);
+  const [duration, setDuration] = React.useState(0); // exact, once the browser has opened the song
+  const length = duration || (TRACKS.find((t) => t.src === track) || {}).seconds || 0;
 
   React.useEffect(() => {
     const a = audioRef.current;
@@ -104,18 +108,18 @@ function Deck({ label, audioRef, track, setTrack, playing, setPlaying }) {
       <div className="deck-seek">
         <input
           className="deck-seek-slider"
-          type="range" min="0" max={duration || 0} step="0.1"
+          type="range" min="0" max={length} step="0.1"
           value={currentTime}
           onChange={onSeek}
           onInput={onSeek}
           onTouchStart={(e) => e.stopPropagation()}
           onTouchMove={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
-          disabled={!track || !duration}
+          disabled={!track || !length}
         />
         <div className="deck-time">
           <span>{fmt(currentTime)}</span>
-          <span>{fmt(duration)}</span>
+          <span>{fmt(length)}</span>
         </div>
       </div>
 
@@ -123,10 +127,9 @@ function Deck({ label, audioRef, track, setTrack, playing, setPlaying }) {
   );
 }
 
-// mayLoad: false while the tree in the hero is still downloading. A song is 5 MB
-// and would hold it up, so until then nothing is fetched unless it really plays.
+// mayLoad: false while the tree in the hero is still downloading.
 function Mixer({ mayLoad = true }) {
-  const [trackA, setTrackA] = React.useState("assets/Blop.mp3");
+  const [trackA, setTrackA] = React.useState("assets/web/Blop.mp3");
   const [trackB, setTrackB] = React.useState("");
   const [playingA, setPlayingA] = React.useState(false);
   const [playingB, setPlayingB] = React.useState(false);
@@ -138,7 +141,6 @@ function Mixer({ mayLoad = true }) {
   const gainARef = React.useRef(null);
   const gainBRef = React.useRef(null);
   const graphBuiltRef = React.useRef(false);
-  const preload = mayLoad ? "metadata" : "none";
 
   // Linear crossfade gains
   const gainA = crossfade <= 0 ? 1 : 1 - crossfade;
@@ -229,19 +231,22 @@ function Mixer({ mayLoad = true }) {
     };
   }, [ensureAudioGraph]);
 
-  // Try to autoplay Deck A on mount. Most desktop browsers and Android Chrome
+  // Try to autoplay Deck A once the tree is in, unless the visitor has already pressed
+  // something: the mixer is theirs by then. Most desktop browsers and Android Chrome
   // allow muted-or-not autoplay for a first audio element on page load; iOS
   // and Safari will silently reject and the user taps Play instead.
   React.useEffect(() => {
     const a = audioARef.current;
-    if (!a) return;
+    if (!a || !mayLoad || navigator.userActivation?.hasBeenActive) return;
     a.play().then(() => setPlayingA(true)).catch(() => {});
-  }, []);
+  }, [mayLoad]);
 
   return (
     <div className="mixer" onClick={(e) => e.stopPropagation()}>
-      <audio ref={audioARef} src={trackA || undefined} loop preload={preload} />
-      <audio ref={audioBRef} src={trackB || undefined} loop preload={preload} />
+      {/* A song is 5 MB and comes all at once, which holds up everything else on the page,
+          so it is not fetched before it plays. */}
+      <audio ref={audioARef} src={trackA || undefined} loop preload="none" />
+      <audio ref={audioBRef} src={trackB || undefined} loop preload="none" />
 
       <div className="mixer-decks">
         <Deck
