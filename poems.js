@@ -222,3 +222,7 @@ Negative of gloomier trouble
 Find another, multiply them
 You’ll get its positive in double` },
 ];
+
+// The first frame of a clip lies next to it (poem-I.mp4, poem-I.webp) and is shown until
+// the clip has loaded. To make one: ffmpeg -i poem-I.mp4 -frames:v 1 poem-I.webp
+for (const p of window.POEMS) if (p.video) p.still = p.video.replace(/\.mp4$/, ".webp");

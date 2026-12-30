@@ -40,7 +40,7 @@ function PrintModal({ poem, open, onClose }) {
         {/* Left — video with poem overlaid */}
         <div className="modal-media">
           {poem.video && (
-            <video className="modal-video" src={poem.video} autoPlay loop muted playsInline />
+            <video className="modal-video" poster={poem.still} src={poem.video} autoPlay loop muted playsInline />
           )}
           <div className="modal-poem">
             <div className="modal-eyebrow">Poem {poem.num}</div>

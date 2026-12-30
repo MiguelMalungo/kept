@@ -53,7 +53,8 @@ function buildSizes(n) {
 
 // A poem's clip. It is fetched once its card is within a screen of view, and not
 // before mayLoad: all 32 at once, as the page opens, would hold up the tree in the hero.
-function PoemVideo({ src, mayLoad }) {
+// Until it plays, the card shows its first frame.
+function PoemVideo({ src, still, mayLoad }) {
   const ref = useRef(null);
   const [near, setNear] = useState(false);
 
@@ -73,6 +74,7 @@ function PoemVideo({ src, mayLoad }) {
       ref={ref}
       className="poem-canvas"
       src={near ? src : undefined}
+      poster={mayLoad ? still : undefined}
       autoPlay
       loop
       muted
@@ -93,7 +95,7 @@ function PoemCard({ poem, index, size, onOpen, mayLoad }) {
     >
       <div className="poem-media">
         {poem.video ? (
-          <PoemVideo src={poem.video} mayLoad={mayLoad} />
+          <PoemVideo src={poem.video} still={poem.still} mayLoad={mayLoad} />
         ) : (
           <AmbientCanvas
             hue={poem.hue}
